@@ -2,7 +2,9 @@
 title: "Extra credit: fitting a quadratic to hand-plotted data"
 author: "Alice Du"
 date: "`r Sys.Date()`"
-output: rmarkdown::html_vignette
+output:
+  rmarkdown::html_vignette: default
+  rmarkdown::pdf_document: default
 vignette: >
   %\VignetteIndexEntry{Extra credit: fitting a quadratic to hand-plotted data}
   %\VignetteEngine{knitr::rmarkdown}
@@ -26,22 +28,68 @@ chk <- check_design(beta, x, sigma, ylim = c(0, 22))
 chk
 ```
 
+## Draw the true curve
+
+```{r true-curve}
+true_curve <- data.frame(
+  x = x,
+  mu = beta[1] + beta[2] * x + beta[3] * x^2
+)
+
+knitr::kable(true_curve, digits = 1)
+```
+![Hand-drawn true quadratic curve](../inst/extdata/true_curve.png){width=40%}
+
 ## 2. Simulate
 
 ```{r simulate}
 dat <- simulate_quad(beta, x, sigma, seed)
 knitr::kable(dat[, c("x", "y1")])   # the 30 (x, y) pairs to plot by hand
 ```
+The 30 simulated observations were plotted in black on
+the same graph as the true quadratic curve.
+
+![True curve and hand-plotted observations](../inst/extdata/hand_plot.png){width=40%}
 
 ## 3. Data entry
 
+### Option A: typed by hand from your paper
+
 ```{r import}
-## Option A: typed by hand from your paper
-## paper <- read.csv(system.file("extdata", "typed.csv", package = "ecquad"))
-## Option B: transcribed by an AI from your photo (record the tool and prompt)
-## ai <- read.csv(system.file("extdata", "ai.csv", package = "ecquad"))
-paper <- data.frame(x = dat$x, y = dat$y1)   # placeholder: replace with your import
-compare_datasets(data.frame(x = dat$x, y = dat$y1), paper)
+paper_manual <- read.csv(
+  system.file("extdata", "typed.csv", package = "ecquad")
+)
+
+knitr::kable(paper_manual)
+```
+
+### Option B: AI Data Entry
+
+AI tool: ChatGPT
+
+Prompt: Read the 30 black data points from the hand-drawn
+plot using the coordinate grid. Ignore the blue quadratic
+curve. Use x values from -7.5 to 7.0 in increments of 0.5
+and estimate the corresponding y values to one decimal
+place.
+
+```{r import-ai}
+paper_ai <- read.csv(
+  system.file("extdata", "ai.csv", package = "ecquad")
+)
+
+knitr::kable(paper_ai)
+```
+### Comparison of manual and AI data entry
+
+```{r compare-data}
+original <- data.frame(x = dat$x, y = dat$y1)
+
+compare_datasets(original, paper_manual)
+
+compare_datasets(original, paper_ai)
+
+paper <- paper_ai # because the error is smaller
 ```
 
 ## 4. Fit
@@ -49,7 +97,46 @@ compare_datasets(data.frame(x = dat$x, y = dat$y1), paper)
 ```{r fit}
 res <- fit_quad(transform(paper, y1 = y), "y1", beta)
 knitr::kable(res$table, digits = 3)
-res$sigma_hat
+
+data.frame(
+  estimated_sigma = res$sigma_hat,
+  true_sigma = sigma
+)
+```
+### Verification of standard errors
+
+```{r verify-se}
+X <- model.matrix(res$fit)
+
+V <- res$sigma_hat^2 * solve(t(X) %*% X)
+
+se_matrix <- sqrt(diag(V))
+
+se_lm <- coef(summary(res$fit))[, "Std. Error"]
+
+knitr::kable(
+  data.frame(
+    term = c("b0", "b1", "b2"),
+    SE_matrix = se_matrix,
+    SE_lm = se_lm
+  ),
+  digits = 6
+)
+```
+
+### Residual plot
+
+```{r residual-plot}
+plot(
+  fitted(res$fit),
+  residuals(res$fit),
+  xlab = "Fitted values",
+  ylab = "Residuals",
+  main = "Residuals vs Fitted Values",
+  pch = 19
+)
+
+abline(h = 0, col = "red", lty = 2)
 ```
 
 ## 5. Overlay
@@ -58,6 +145,7 @@ res$sigma_hat
 plot_overlay(transform(paper, y1 = y), res$fit, beta)
 curve_table(res$fit, seq(-7, 7, by = 1))   # draw these points on your paper
 ```
+![Hand-drawn overlay of the true and fitted curves](../inst/extdata/paper.jpg){width=60%}
 
 ## 6. Do the standard errors mean what we say?
 
@@ -65,6 +153,46 @@ curve_table(res$fit, seq(-7, 7, by = 1))   # draw these points on your paper
 knitr::kable(mc_check(beta, x, sigma, nrep = 1000), digits = 3)
 ```
 
+### Comparison with unrounded data
+
+```{r compare-unrounded}
+res_rounded <- fit_quad(dat, "y1", beta)
+res_unrounded <- fit_quad(dat, "y", beta)
+
+knitr::kable(
+  data.frame(
+    term = c("b0", "b1", "b2"),
+    estimate_rounded = res_rounded$table$estimate,
+    estimate_unrounded = res_unrounded$table$estimate,
+    SE_rounded = res_rounded$table$se,
+    SE_unrounded = res_unrounded$table$se
+  ),
+  digits = 4
+)
+```
+Rounding the simulated observations to one decimal place
+had little effect on the regression results.
+
+### Correlation between coefficient estimates
+
+```{r coefficient-correlation}
+cor_beta <- cov2cor(vcov(res$fit))
+
+knitr::kable(cor_beta, digits = 3)
+```
 ## 7. Reflection
 
-Write 150-300 words (see the assignment).
+In this experiment, only the 95% confidence interval for the linear coefficient covered its true value, while the intervals for the intercept and quadratic coefficient did not. However, when I repeated the simulation 1,000 times, the coverage rates were 95.5%, 95.7%, and 94.9%, all very close to 95%. This helped me understand why a single experiment does not necessarily reflect the long-run performance of a statistical method.
+
+I also found that rounding the original data had very little effect on the regression results. The process of plotting and reading the data back introduced more noticeable errors, although it was difficult to separate the errors from these two steps.
+
+Another interesting finding was the strong negative correlation (-0.744) between the intercept and quadratic coefficient estimates. Intuitively, a higher intercept can be partially compensated for by a smaller quadratic coefficient when fitting the curve.
+
+What surprised me most was how accurately AI could read the hand-drawn graph. My manual transcription had 22 mismatched observations, compared with 16 for AI, although both had the same RMSE of approximately 0.091. When I was reading the graph myself, I realized that I already had some prior knowledge of the original values, which might have influenced my judgment. This made me question how objective manual transcription really was. Although AI also made small mistakes, its overall accuracy was impressive. Without access to the original data, I would verify the transcription by independently reading the graph again, enlarging uncertain points, and comparing the results from different transcription methods.
+
+## AI Usage
+I used ai to read datapoints as instructed, and the specific prompt was included in section 3.
+I also asked ChatGPT 6 how to insert image to the rmd file:
+prompt: I want to inset an image named 'true_curve.png' to my rmd file, both are in the same master directory and the image is in the folder inst/extdata/, how should i do it?
+
+<!-- ![True curve and hand-plotted observations](../inst/extdata/hand_plot.png){width=40%} -->
